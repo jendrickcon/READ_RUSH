@@ -8,12 +8,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: JavaScript syntax and chase logic
+      - name: JavaScript syntax and logic regression tests
         run: |
           find src -name '*.js' -print0 | xargs -0 -n1 node --check
-          node --experimental-default-type=module tests/chase.test.mjs
-          node --experimental-default-type=module tests/boss.test.mjs
-          node --experimental-default-type=module tests/haptics.test.mjs
+          node --test tests/chase.test.mjs tests/boss.test.mjs tests/haptics.test.mjs tests/lesson-upload.test.mjs
       - name: Mobile browser smoke test
         run: |
           npm install --no-save --package-lock=false playwright

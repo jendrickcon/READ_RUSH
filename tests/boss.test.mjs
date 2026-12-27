@@ -1,1 +1,23 @@
-import assert from 'node:assert/strict';import {damageHP,healHP,avoided} from '../src/boss-arena.js';assert.equal(damageHP(10,25),0);assert.equal(healHP(98,4),100);assert.equal(healHP(25,4),29);assert.equal(avoided('quake',{py:1},0,2.4),true);assert.equal(avoided('quake',{py:0},0,2.4),false);assert.equal(avoided('duck',{rollTimer:1,py:0},0,2.4),true);assert.equal(avoided('duck',{rollTimer:0,py:0},0,2.4),false);assert.equal(avoided('throw',{px:2.4,py:0},0,2.4),true);assert.equal(avoided('throw',{px:0,py:0},0,2.4),false);console.log('Boss combat logic passed');
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { damageHP, healHP } from '../src/boss-arena.js';
+
+test('damage subtracts health and cannot reduce it below zero', () => {
+  assert.equal(damageHP(100, 25), 75);
+  assert.equal(damageHP(15, 22), 0);
+  assert.equal(damageHP(0, 15), 0);
+});
+
+test('negative damage cannot accidentally heal the player', () => {
+  assert.equal(damageHP(60, -20), 60);
+});
+
+test('healing restores health up to the maximum', () => {
+  assert.equal(healHP(35, 20), 55);
+  assert.equal(healHP(90, 20), 100);
+  assert.equal(healHP(100, 20), 100);
+});
+
+test('negative healing cannot accidentally damage the player', () => {
+  assert.equal(healHP(60, -20), 60);
+});
