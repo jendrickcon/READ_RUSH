@@ -1265,15 +1265,19 @@
       padding: 0;
       background: none;
       pointer-events: none;
-      overflow-y: auto;
-      touch-action: pan-y;
-      overscroll-behavior: contain;
+      overflow: visible;
       display: block;
       z-index:100;
     }
     #quiz-overlay .quiz-panel {
       width: 100%;
       max-width: 100%;
+      max-height: inherit;
+      overflow-y: auto;
+      touch-action: pan-y;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 207, 84, 0.45) transparent;
       padding: 12px 14px;
       background: var(--surface-panel-strong);
       border: 1.5px solid var(--accent);
@@ -1781,7 +1785,6 @@
         width: min(380px, calc(50vw - var(--edge) - 4px));
         max-width: calc(50vw - var(--edge) - 4px);
         max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 102px);
-        overflow-y: auto;
       }
       #quiz-overlay .quiz-panel {
         padding: 8px 10px;
@@ -1855,7 +1858,6 @@
       #quiz-overlay:not(.hidden) {
         top: calc(var(--safe-t) + 78px);
         max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 134px);
-        overflow-y: auto;
       }
       #quiz-overlay .quiz-panel {
         padding: 8px 10px;
