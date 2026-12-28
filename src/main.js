@@ -5,6 +5,9 @@ import { createMultiplayer } from './multiplayer.js';
 import {createBossArena} from './boss-arena.js';
 import {createHaptics,chaseIntensity} from './haptics.js';
 import { QUIZ_MS, FREE_CHASE_MS, FREE_RUN_TARGET, chaseProgress, dialogueStage } from './chase.js';
+import { CHAPTERS, chapterIndexForScore } from './world/chapters.js';
+import { createWorldSky } from './world/sky.js';
+import { createWorldTiles } from './world/tiles.js';
 const roadMusic = createRoadRushMusic();
 
 import { chooseQuestion, evaluateAnswer } from './quiz/questions.js';
@@ -41,7 +44,7 @@ const TRAIN_H = 3.0;
 const TRAIN_W = 2.1;
 const RAMP_LEN = 7;
 const TILE_LEN = 40;
-const NUM_TILES = 6;
+const NUM_TILES = 7;
 const SPAWN_AHEAD = 170;
 const DESPAWN_BEHIND = 20;
 const PLAYER_HALF_W = 0.32;
@@ -77,91 +80,43 @@ function weighted(weights) {
 // Renderer, scene, camera, lights
 // =====================================================================
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(1);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = false;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
-const SKY = 0x9fd8ff;
 const scene = new THREE.Scene();
-scene.background = null;
-const landscapes = [
- ['01 · Coastal Sunset','coastal-sunset.jpg',0xe6a75e],
- ['02 · Province Road','province-mud.jpg',0xb9a18a],
- ['03 · Manila After Dark','manila-night.jpg',0x253343],
- ['04 · Mountain Barangay','mountain-village.jpg',0x9fd8ff]
-];
-const backdrop = document.createElement('div');
-Object.assign(backdrop.style,{position:'fixed',inset:'0',backgroundSize:'cover',backgroundRepeat:'no-repeat',backgroundPosition:'50% 75%',backgroundColor:'#9fd8ff',pointerEvents:'none'});
-backdrop.style.transform = 'none';
-canvas.before(backdrop);
-Object.assign(canvas.style,{position:'fixed',inset:'0',background:'transparent',zIndex:'1'});
-// Perspective road flow: sample the photographic foreground as a repeating
-// ground texture, keeping the original skyline and camera stationary.
-const roadFlow = document.createElement('canvas');
-Object.assign(roadFlow.style,{position:'fixed',inset:'0',width:'100%',height:'100%',pointerEvents:'none'});
-backdrop.appendChild(roadFlow);
-const flowCtx = roadFlow.getContext('2d');
-let flowPhoto = null;
-function drawRoadFlow(distance) {
- if (!flowPhoto || !flowCtx) return;
- const w=Math.min(innerWidth,1600), h=Math.round(w*innerHeight/innerWidth);
- if(roadFlow.width!==w || roadFlow.height!==h){roadFlow.width=w;roadFlow.height=h;}
- flowCtx.clearRect(0,0,w,h);
- const horizon=h*0.56, iw=flowPhoto.naturalWidth, ih=flowPhoto.naturalHeight;
- for(let y=Math.ceil(horizon+8);y<h;y+=2){
-   const p=(y-horizon)/(h-horizon);
-   const depth=5/Math.max(p,0.02);
-   const phase=((depth+distance*0.16)%1+1)%1;
-   const sy=ih*(0.79+phase*0.19);
-   const half=w*0.48*p;
-   flowCtx.globalAlpha=Math.min(0.85,p*1.8);
-   flowCtx.drawImage(flowPhoto,iw*0.40,sy,iw*0.20,Math.max(1,ih*0.002),w/2-half,y,half*2,2);
- }
- flowCtx.globalAlpha=1;
-}
-const landscapePhotos = new Map();
-const lightScenery=['sunset-fields.jpg','rural-village.jpg','night-alley.jpg','mountain-barangay.jpg'];
-function sceneryFile(i){return document.getElementById('graphics-quality')?.value==='high'?landscapes[i][1]:lightScenery[i];}
-function preloadLandscape(file) {
- if (landscapePhotos.has(file)) return landscapePhotos.get(file);
- const photo = new Image(); photo.decoding = 'async'; photo.src = './assets/backgrounds/' + file;
- landscapePhotos.set(file, photo); return photo;
-}
-let landscapeIndex = -1;
-function updateLandscape(score) {
- const i = Math.floor(score / 250) % landscapes.length;
- if(i === landscapeIndex) return;
- landscapeIndex = i;
- const [name,,color] = landscapes[i];const file=sceneryFile(i);
- document.getElementById('chapter-hud').textContent = name;
- if (typeof terrainRoad !== 'undefined') terrainRoad.color.setHex([0x77736c,0x927251,0x343b43,0x99958b][i]);
- sun.intensity = i === 2 ? 0.65 : 2.3;
- backdrop.style.backgroundColor = '#' + color.toString(16).padStart(6,'0');
- flowPhoto=null;
- const photo=preloadLandscape(file);
- const apply=()=>{if(landscapeIndex===i&&sceneryFile(i)===file&&photo.naturalWidth){flowPhoto=photo;backdrop.style.backgroundImage='url("./assets/backgrounds/'+file+'")';}};
- if(photo.complete)apply();else photo.addEventListener('load',apply,{once:true});
- const next=sceneryFile((i+1)%landscapes.length);
- if ('requestIdleCallback' in window) window.requestIdleCallback(()=>preloadLandscape(next),{timeout:3000});
- else setTimeout(()=>preloadLandscape(next),1200);
- scene.fog.color.setHex(color);
- backdrop.setAttribute('aria-label',name);
-}
+Object.assign(canvas.style, { position: 'fixed', inset: '0', zIndex: '1' });
 
-scene.fog = new THREE.Fog(SKY, 95, 220);
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 420);
+camera.position.set(0, 3.85, 7.6);
 
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 400);
-camera.position.set(0, 4.3, 7.8);
-
-scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a66, 1.7));
-const sun = new THREE.DirectionalLight(0xfff4e0, 2.3);
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0x8a7a66, 1.5);
+const sun = new THREE.DirectionalLight(0xfff4e0, 2.15);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
-Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 30, bottom: -30, near: 1, far: 90 });
+Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 34, bottom: -34, near: 1, far: 100 });
 sun.shadow.bias = -0.0005;
-scene.add(sun, sun.target);
+scene.add(hemiLight, sun, sun.target);
+
+const worldSky = createWorldSky({ scene, sun, hemiLight });
+const chapterHud = document.getElementById('chapter-hud');
+let landscapeIndex = -1;
+let forcedChapter = null;
+let worldTiles = null;
+function applyChapter(index, instant = false) {
+  const i = ((index % CHAPTERS.length) + CHAPTERS.length) % CHAPTERS.length;
+  if (i === landscapeIndex && !instant) return;
+  landscapeIndex = i;
+  if (chapterHud) chapterHud.textContent = CHAPTERS[i].name;
+  worldSky.setChapter(i, instant);
+  if (worldTiles) worldTiles.applyChapter(i);
+}
+function updateLandscape(score) {
+  const i = forcedChapter !== null ? forcedChapter : chapterIndexForScore(score);
+  applyChapter(i, false);
+}
 
 function syncViewportSize() {
   const w = Math.max(1, window.innerWidth);
@@ -204,37 +159,8 @@ function stripes(colA, colB) {
     }
   });
 }
-const gravelTex = canvasTexture(256, 256, (g, w, h) => {
-  g.fillStyle = '#9a8f80';
-  g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 2500; i++) {
-    const v = 110 + Math.random() * 90;
-    g.fillStyle = `rgb(${v},${v - 8},${v - 20})`;
-    g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 3, 2 + Math.random() * 3);
-  }
-}, 8, 6);
-const windowsTex = canvasTexture(128, 256, (g, w, h) => {
-  g.fillStyle = '#ffffff';
-  g.fillRect(0, 0, w, h);
-  for (let y = 12; y < h - 10; y += 28) {
-    for (let x = 10; x < w - 10; x += 30) {
-      g.fillStyle = Math.random() < 0.3 ? '#fff1b8' : '#5d7088';
-      g.fillRect(x, y, 18, 16);
-    }
-  }
-});
-
 const std = (o) => new THREE.MeshStandardMaterial(o);
 const MAT = {
-  gravel: std({ map: gravelTex, roughness: 1 }),
-  bed: std({ color: 0x6b5847, roughness: 1 }),
-  rail: std({ color: 0xc9ced6, metalness: 0.8, roughness: 0.3 }),
-  sleeper: std({ color: 0x5a4030, roughness: 0.9 }),
-  wall: std({ color: 0xb9b3a8, roughness: 0.95 }),
-  wallTop: std({ color: 0x8f8a80, roughness: 0.95 }),
-  buildings: [0xf2c6a0, 0xd98e73, 0xa7c4d9, 0xe8dcc0, 0xc7a6d9, 0x9fd1b5, 0xf0a1a1].map(
-    (c) => std({ color: c, map: windowsTex, roughness: 0.9 })
-  ),
   trains: [0x2f7de1, 0xe24b3b, 0x2bb673, 0xf2a72e, 0x8e5bd6].map((c) =>
     std({ color: c, roughness: 0.45, metalness: 0.25 })
   ),
@@ -266,112 +192,10 @@ function box(mat, sx, sy, sz, x = 0, y = 0, z = 0, shadow = true) {
 }
 
 // =====================================================================
-// World tiles (ground, rails, walls, buildings) – recycled endlessly
+// World tiles (grounded road deck & Philippine chapter streetscapes)
 // =====================================================================
-const SLEEPERS_PER_LANE = 20;
-const sleeperGeo = new THREE.BoxGeometry(1.9, 0.1, 0.35);
-const groundGeo = new THREE.PlaneGeometry(70, TILE_LEN).rotateX(-Math.PI / 2);
-const tiles = [];
-const terrainRoad = std({map:gravelTex,color:0xb39a73,roughness:1});
-const roadSurface = canvasTexture(512,512,(ctx,w,h)=>{
- ctx.fillStyle='#777777';ctx.fillRect(0,0,w,h);
- for(let i=0;i<24000;i++){const v=65+Math.floor(Math.random()*95);ctx.fillStyle='rgb('+v+','+v+','+v+')';ctx.fillRect(Math.random()*w,Math.random()*h,2,2);}
-},2,8);
-const movingRoad = std({map:roadSurface,color:0x77736c,roughness:0.85});
-const lanePaint=std({color:0xe4ded0,roughness:0.9});
-const poleMat=std({color:0x494747,roughness:0.7});
-const lampMat=std({color:0xffdc98,emissive:0xffb34d,emissiveIntensity:1.3});
-const terrainGrass = std({color:0x657747,roughness:1});
-const timber = std({color:0x806044,roughness:1});
-const roof = std({color:0x554437,roughness:1});
-const leaves = std({color:0x416238,roughness:1});
-const roofGeo = new THREE.ConeGeometry(1,1,4);
-const crownGeo = new THREE.IcosahedronGeometry(1,0);
-
-function makeTile() {
-  const g = new THREE.Group();
-  const ground = new THREE.Mesh(groundGeo, MAT.gravel);
-  ground.receiveShadow = true;
-  ground.material = terrainGrass;
-  ground.visible = false;
-  ground.scale.x = 0.55;
-  g.add(ground);
-  const roadShadow = new THREE.Mesh(new THREE.PlaneGeometry(LANE_W * 3 + 0.6, TILE_LEN).rotateX(-Math.PI/2), new THREE.ShadowMaterial({opacity:0.28}));
-  roadShadow.receiveShadow = true;
-  roadShadow.visible = true;
-  g.add(roadShadow);
-  const surface=new THREE.Mesh(new THREE.PlaneGeometry(LANE_W*3+0.6,TILE_LEN).rotateX(-Math.PI/2),movingRoad);
-  surface.position.y=-0.015;surface.receiveShadow=true;g.add(surface);
-  const markings=new THREE.Group();g.add(markings);
-  for(let z=-TILE_LEN/2+2;z<TILE_LEN/2-1;z+=6)for(const x of [-LANE_W/2,LANE_W/2])markings.add(box(lanePaint,0.10,0.025,2.5,x,0.012,z,false));
-  const rural=new THREE.Group(),urban=new THREE.Group();g.add(rural,urban);
-  for(const side of [-1,1])for(let z=-TILE_LEN/2+5;z<TILE_LEN/2;z+=12){
-    const x=side*(LANE_W*1.5+1.4);
-    urban.add(box(poleMat,0.12,5.2,0.12,x,2.6,z,false));
-    urban.add(box(poleMat,0.9,0.10,0.12,x-side*0.4,5.1,z,false));
-    urban.add(box(lampMat,0.45,0.13,0.25,x-side*0.85,5.05,z,false));
-    const trunk=box(timber,0.24,3.6,0.24,x+side*1.5,1.8,z,false);rural.add(trunk);
-    const crown=new THREE.Mesh(crownGeo,leaves);crown.position.set(x+side*1.5,4,z);crown.scale.set(1.4,1.1,1.4);rural.add(crown);
-    rural.add(box(timber,0.12,0.85,0.12,x,0.42,z,false));
-  }
-  g.userData.scenery={rural,urban,markings};
-  for(const side of []) {
-    for(let j=0;j<2;j++) {
-      const z=-TILE_LEN/2+8+j*18, x=side*(8+j*2);
-      g.add(box(timber,0.42,4,0.42,x,2,z));
-      const crown=new THREE.Mesh(crownGeo,leaves); crown.position.set(x,4.5,z); crown.scale.set(2,1.5,2); crown.castShadow=true; g.add(crown);
-      if(j===1){const hx=side*12; g.add(box(timber,5,2.8,4,hx,1.4,z)); const top=new THREE.Mesh(roofGeo,roof); top.rotation.y=Math.PI/4; top.scale.set(4,2,4); top.position.set(hx,3.7,z); top.castShadow=true; g.add(top);}
-    }
-  }
-
-  const sleepers = new THREE.InstancedMesh(sleeperGeo, MAT.sleeper, 3 * SLEEPERS_PER_LANE);
-  const m = new THREE.Matrix4();
-  let i = 0;
-  for (let l = 0; l < 3; l++) {
-    // Rails hidden so the photographed road remains visible.
-
-    for (let k = 0; k < SLEEPERS_PER_LANE; k++) {
-      m.makeTranslation(laneX(l), 0.05, -TILE_LEN / 2 + (k + 0.5) * (TILE_LEN / SLEEPERS_PER_LANE));
-      sleepers.setMatrixAt(i++, m);
-    }
-  }
-  sleepers.receiveShadow = true;
-  sleepers.visible = false;
-  g.add(sleepers);
-
-  const wallX = LANE_W * 1.5 + 0.9;
-  for (const s of [-1, 1]) {
-
-
-  }
-
-  g.userData.buildings = [];
-  for (const s of [-1, 1]) {
-    for (let k = 0; k < 4; k++) {
-      const b = box(MAT.buildings[0], 1, 1, 1, 0, 0, 0, false);
-      b.userData = { side: s, slot: k };
-      g.add(b);
-      g.userData.buildings.push(b);
-    }
-  }
-  randomizeBuildings(g);
-  scene.add(g);
-  return g;
-}
-
-function randomizeBuildings(tile) {
-  for (const b of tile.userData.buildings) {
-    const w = rand(6, 11);
-    const h = rand(7, 24);
-    const d = rand(7, 9.5);
-    b.visible = false;
-    b.material = pick(MAT.buildings);
-    b.scale.set(w, h, d);
-    b.position.set(b.userData.side * (6.2 + w / 2 + rand(0, 2.5)), h / 2, -TILE_LEN / 2 + b.userData.slot * 10 + 5);
-  }
-}
-
-for (let i = 0; i < NUM_TILES; i++) tiles.push(makeTile());
+worldTiles = createWorldTiles({ scene, laneWidth: LANE_W, tileLen: TILE_LEN, numTiles: NUM_TILES });
+applyChapter(0, true);
 
 // =====================================================================
 // Obstacles: trains, ramps, barriers
@@ -902,10 +726,9 @@ function resetGame() {
     laneEnd: [Infinity, Infinity, Infinity],
     quizCount: 0, quizCorrect: 0, answerStreak: 0, nextQuizScore: LEVELS[selectedLevel].quizInterval, lastQuestionId: null,
   });
-  tiles.forEach((t, i) => {
-    t.position.z = TILE_LEN - i * TILE_LEN;
-    randomizeBuildings(t);
-  });
+  forcedChapter = null;
+  worldTiles.reset();
+  applyChapter(0, true);
   bikeChaser.position.set(1.85,0,3.0);
   bikeChaser.visible = false;
   closeLiveQuiz();
@@ -1535,13 +1358,6 @@ function updatePlaying(dt) {
 }
 
 function recycle() {
-  const camZ = G.pz + 8;
-  for (const t of tiles) {
-    if (t.position.z - TILE_LEN / 2 > camZ) {
-      t.position.z -= NUM_TILES * TILE_LEN;
-      randomizeBuildings(t);
-    }
-  }
   for (let i = obstacles.length - 1; i >= 0; i--) {
     if (obstacles[i].zMin > G.pz + DESPAWN_BEHIND) {
       scene.remove(obstacles[i].mesh);
@@ -1612,29 +1428,31 @@ function animateRunner(dt, t) {
 }
 
 function updateCamera(dt, t) {
-  const tx = G.px * 0.85;
-  const ty = 1.95 + G.py * 0.25;
+  const portrait = camera.aspect < 1;
+  const tx = G.px * 0.78;
+  const ty = (portrait ? 4.0 : 3.85) + G.py * 0.35;
   camera.position.x += (tx - camera.position.x) * damp(8, dt);
   camera.position.y += (ty - camera.position.y) * damp(6, dt);
-  camera.position.z = G.pz + (camera.aspect < 1 ? 8.2 : 7.5);
-  if(reducedMotion.matches) G.shake=0;
+  camera.position.z = G.pz + (portrait ? 9.4 : 7.6);
+  if (reducedMotion.matches) G.shake = 0;
   if (G.shake > 0) {
     G.shake = Math.max(0, G.shake - dt);
     camera.position.x += (Math.random() - 0.5) * G.shake;
     camera.position.y += (Math.random() - 0.5) * G.shake;
   }
-  tmpLook.set(camera.position.x, -1.8, G.pz - 24);
-  backdrop.style.backgroundPosition = `${50 - camera.position.x * 0.8}% 50%`;
+  tmpLook.set(camera.position.x * 0.85, 1.45, G.pz - 22);
   camera.lookAt(tmpLook);
-  const hapticShake=haptics.shake();if(hapticShake>0){camera.position.x+=Math.sin(t*53)*hapticShake;camera.position.y+=Math.cos(t*47)*hapticShake*.65;}
-  const portraitBoost = camera.aspect < 1 ? (1 - camera.aspect) * 30 : 0; // wider view on phones
-  const fov = 78 + portraitBoost + (reducedMotion.matches?0:Math.min(5,Math.max(0,G.speed-LEVELS[selectedLevel].speed)*.35));
+  const hapticShake = haptics.shake();
+  if (hapticShake > 0) {
+    camera.position.x += Math.sin(t * 53) * hapticShake;
+    camera.position.y += Math.cos(t * 47) * hapticShake * 0.65;
+  }
+  const portraitBoost = portrait ? (1 - camera.aspect) * 42 : 0; // wider view on phones
+  const fov = 62 + portraitBoost + (reducedMotion.matches ? 0 : Math.min(4.5, Math.max(0, G.speed - LEVELS[selectedLevel].speed) * 0.3));
   if (Math.abs(camera.fov - fov) > 0.05) {
-    camera.fov += (fov-camera.fov)*damp(5,dt);
+    camera.fov += (fov - camera.fov) * damp(5, dt);
     camera.updateProjectionMatrix();
   }
-  sun.position.set(G.px + 8, 22, G.pz + 6);
-  sun.target.position.set(G.px, 0, G.pz - 12);
 }
 
 let lastScore = -1;
@@ -1652,8 +1470,15 @@ function updateHud() {
 }
 
 const graphics = document.getElementById('graphics-quality');
-function applyGraphicsQuality(){const high=graphics.value==='high';renderer.setPixelRatio(high?Math.min(devicePixelRatio,1.5):1);renderer.shadowMap.enabled=high;renderer.setSize(innerWidth,innerHeight);}
-graphics.addEventListener('change',()=>{applyGraphicsQuality();landscapeIndex=-1;});
+function applyGraphicsQuality() {
+  const high = graphics.value === 'high';
+  renderer.setPixelRatio(high ? Math.min(devicePixelRatio, 1.5) : 1);
+  renderer.shadowMap.enabled = high;
+  renderer.setSize(innerWidth, innerHeight);
+  worldSky.setQuality(high);
+  worldTiles.setQuality(high);
+}
+graphics.addEventListener('change', applyGraphicsQuality);
 applyGraphicsQuality();
 const timer = new THREE.Timer();
 // Roadside photo encounters replace physical obstacles.
@@ -1860,33 +1685,9 @@ function frame(timestamp) {
   updateTensionAtmosphere(dt);
   updateCoinFlip(dt);
   updateHud();
-  // Real world-space surfaces and recycled scenery replace screen-space strip scrolling.
-  roadFlow.style.display='none';
-  const chapter=Math.max(0,landscapeIndex);
-  movingRoad.color.setHex([0x77736c,0x927251,0x343b43,0x99958b][chapter]);
-  movingRoad.roughness=chapter===2?0.35:0.85;
-  for(const tile of tiles){
-    const scenery=tile.userData.scenery;
-    if(scenery){scenery.rural.visible=chapter===1||chapter===3;scenery.urban.visible=chapter===0||chapter===2;scenery.markings.visible=chapter!==1;}
-    for(const building of tile.userData.buildings||[])building.visible=chapter===2;
-  }
-  // Continuous piecewise downhill bend, with unchanged gameplay coordinates.
-  const hill = d => {const q=Math.max(0,d);return -0.045*d-0.19*(q-24*(1-Math.exp(-q/24)));};
-  const samples = z => hill(G.pz-z);
-  scene.matrixAutoUpdate=true;scene.matrix.identity();scene.matrixWorldNeedsUpdate=true;
-  for(const tile of tiles){
-    const z=tile.position.z, half=TILE_LEN/2;
-    const near=samples(z+half), far=samples(z-half);
-    tile.matrixAutoUpdate=false;
-    tile.matrix.set(1,0,0,tile.position.x,0,1,(near-far)/TILE_LEN,(near+far)/2,0,0,1,z,0,0,0,1);
-    tile.matrixWorldNeedsUpdate=true;
-  }
-  const shifted=[];
-  for(const obj of [...coins.map(c=>c.mesh),...roadHazards.map(h=>h.mesh),quizGate,photoDog,...extraMemes,...incomingMemes.map(m=>m.mesh)]){
-    shifted.push([obj,obj.position.y]);obj.position.y+=samples(obj.position.z);
-  }
-  renderer.render(scene,camera);
-  for(const [obj,y] of shifted)obj.position.y=y;
+  worldTiles.update(dt, G.pz);
+  worldSky.update(dt, camera.position.x, G.pz, reducedMotion.matches);
+  renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
 
@@ -1896,4 +1697,22 @@ ui.loading.remove();
 requestAnimationFrame(frame);
 
 // Small debug handle (handy for testing in the console)
-window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFIG };
+window.__game = {
+  G,
+  obstacles,
+  coins,
+  start: startGame,
+  move,
+  jump,
+  roll,
+  CONFIG,
+  setChapter(index) {
+    if (index === null || index === undefined) {
+      forcedChapter = null;
+      applyChapter(chapterIndexForScore(G.score), true);
+      return;
+    }
+    forcedChapter = ((Number(index) % CHAPTERS.length) + CHAPTERS.length) % CHAPTERS.length;
+    applyChapter(forcedChapter, true);
+  },
+};
