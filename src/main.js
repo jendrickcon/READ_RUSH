@@ -163,11 +163,16 @@ Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 30, bottom: -30, n
 sun.shadow.bias = -0.0005;
 scene.add(sun, sun.target);
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+function syncViewportSize() {
+  const w = Math.max(1, window.innerWidth);
+  const h = Math.max(1, window.innerHeight);
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', syncViewportSize);
+window.addEventListener('orientationchange', () => setTimeout(syncViewportSize, 60));
+window.visualViewport?.addEventListener('resize', syncViewportSize);
 
 // =====================================================================
 // Procedural textures & materials
@@ -807,12 +812,16 @@ const ui = {
   flash: document.getElementById('flash'),
   loading: document.getElementById('loading'),
   quizOverlay: document.getElementById('quiz-overlay'),
+  quizPanel: document.getElementById('quiz-panel'),
   quizTopic: document.getElementById('quiz-topic'),
   quizProgress: document.getElementById('quiz-progress'),
+  quizTimerFill: document.getElementById('quiz-timer-fill'),
   quizQuestion: document.getElementById('quiz-question'),
   quizChoices: document.getElementById('quiz-choices'),
   quizFeedback: document.getElementById('quiz-feedback'),
   quizNext: document.getElementById('quiz-next'),
+  quizToast: document.getElementById('quiz-toast'),
+  quizToastText: document.getElementById('quiz-toast-text'),
 };
 
 function loadBest() {
@@ -977,10 +986,35 @@ let lastDialogueStage=0, bubbleUntil=0, activeVoice=null;
 let freeRun=false,freeChaseUntil=0;
 function isFreeRun(){return freeRun;}
 function unlockFreeRun(){freeRun=true;bossArena.start(G.score);freeChaseUntil=performance.now()+FREE_CHASE_MS;lastDialogueStage=0;memeCue('correct');}
+let quizToastHideTimer = 0, quizToastFadeTimer = 0;
+function hideQuizToast() {
+  clearTimeout(quizToastHideTimer);
+  clearTimeout(quizToastFadeTimer);
+  if (!ui.quizToast) return;
+  ui.quizToast.hidden = true;
+  ui.quizToast.classList.remove('is-leaving');
+}
+function showQuizToast(message) {
+  if (!ui.quizToast || !ui.quizToastText) return;
+  clearTimeout(quizToastHideTimer);
+  clearTimeout(quizToastFadeTimer);
+  ui.quizToastText.textContent = message;
+  ui.quizToast.classList.remove('is-leaving');
+  ui.quizToast.hidden = false;
+  quizToastFadeTimer = setTimeout(() => {
+    ui.quizToast.classList.add('is-leaving');
+    quizToastHideTimer = setTimeout(() => {
+      ui.quizToast.hidden = true;
+      ui.quizToast.classList.remove('is-leaving');
+    }, 240);
+  }, 1900);
+}
 function closeLiveQuiz(){
   if(activeQuestion){encounterHapticEscaped=true;haptics.escape();}
   activeQuestion = null;
   quizDeadline = 0;
+  if (ui.quizPanel) ui.quizPanel.dataset.urgency = 'normal';
+  if (ui.quizTimerFill) ui.quizTimerFill.style.transform = 'scaleX(1)';
   document.body.classList.remove('quiz-active');hideMemeDialogue();
   ui.quizOverlay.classList.add('hidden');
 }
@@ -993,20 +1027,37 @@ function showQuiz(){
   G.quizCount++;
   quizDeadline = performance.now()+QUIZ_MS;lastDialogueStage=0;wrongCount=0;
   gateZ=G.pz-Math.max(45,G.speed*22);gateOpen=false;quizGate.position.set(0,0,gateZ);quizGate.visible=true;gateBar.position.y=1.2;gateMat.color.setHex(0xffb52c);
-  ui.quizTopic.textContent = learningLabel().toUpperCase()+' CHALLENGE';
+  ui.quizTopic.replaceChildren(
+    document.createTextNode(learningLabel()),
+    Object.assign(document.createElement('span'), { className: 'topic-suffix', textContent: ' challenge' })
+  );
   ui.quizQuestion.textContent = activeQuestion.prompt;
   if(activeQuestion.signLetter){const visual=signIllustration(activeQuestion.signLetter);if(visual)ui.quizQuestion.append(visual);}
   ui.quizFeedback.textContent = '';
   ui.quizNext.classList.add('hidden');
   ui.quizChoices.replaceChildren();
+  ui.quizChoices.dataset.count = String(activeQuestion.choices.length);
   activeQuestion.choices.forEach((choice,index)=>{
     const button=document.createElement('button');
     button.className='quiz-choice';
     button.type='button';
-    button.textContent=(index+1)+'. '+choice;
+    const keycap=document.createElement('kbd');
+    keycap.className='choice-key';
+    keycap.setAttribute('aria-hidden','true');
+    keycap.textContent=String(index+1);
+    const label=document.createElement('span');
+    label.className='choice-label';
+    label.textContent=choice;
+    const mark=document.createElement('span');
+    mark.className='choice-mark';
+    mark.setAttribute('aria-hidden','true');
+    mark.textContent='✕';
+    button.append(keycap,label,mark);
     button.addEventListener('click',()=>answerQuiz(index));
     ui.quizChoices.append(button);
   });
+  if (ui.quizPanel) ui.quizPanel.dataset.urgency = 'normal';
+  if (ui.quizTimerFill) ui.quizTimerFill.style.transform = 'scaleX(1)';
   ui.quizOverlay.classList.remove('hidden');document.body.classList.add('quiz-active');
   updateLiveQuiz();
 }
@@ -1021,7 +1072,13 @@ function updateLiveQuiz(){
   if(!memeBubble.hidden&&(performance.now()>=bubbleUntil||G.state!=='playing'))hideMemeDialogue();
   if(!activeQuestion)return;
   if(G.state!=='playing'){closeLiveQuiz();return;}
-  const remaining=Math.max(0,Math.ceil((quizDeadline-performance.now())/1000));
+  const remainingMs=Math.max(0,quizDeadline-performance.now());
+  const remaining=Math.ceil(remainingMs/1000);
+  if (ui.quizTimerFill) ui.quizTimerFill.style.transform = 'scaleX('+(remainingMs/QUIZ_MS).toFixed(4)+')';
+  if (ui.quizPanel) {
+    const urgency = remaining <= 4 ? 'danger' : remaining <= 8 ? 'warn' : 'normal';
+    if (ui.quizPanel.dataset.urgency !== urgency) ui.quizPanel.dataset.urgency = urgency;
+  }
   const timeText=remaining+'s remaining · '+G.quizCorrect+'/'+FREE_RUN_TARGET+' correct';if(ui.quizProgress.textContent!==timeText)ui.quizProgress.textContent=timeText;
   if(!remaining){
     if(shield>0){shield--;gateOpen=true;gateMat.color.setHex(0x42d9ff);closeLiveQuiz();return;}
@@ -1039,10 +1096,17 @@ function answerQuiz(index){
     road.answered++;road.correct++;G.quizCorrect++;G.coins+=5;
     G.answerStreak=(G.answerStreak||0)+1;
     if(G.answerStreak%3===0)shield=Math.min(3,shield+1);
-    road.trust=Math.min(100,road.trust+12);refreshRoute();gateOpen=true;gateMat.color.setHex(0x40e68b);closeLiveQuiz();if(G.quizCorrect>=FREE_RUN_TARGET&&!isFreeRun())unlockFreeRun();
+    road.trust=Math.min(100,road.trust+12);refreshRoute();gateOpen=true;gateMat.color.setHex(0x40e68b);closeLiveQuiz();
+    const unlocked=G.quizCorrect>=FREE_RUN_TARGET&&!isFreeRun();
+    if(unlocked)unlockFreeRun();
+    showQuizToast(unlocked?'Free Run unlocked · +5 coins':'Correct · +5 coins');
   }else{
     road.trust=Math.max(0,road.trust-18);refreshRoute();
-    G.answerStreak=0;memeCue('wrong');wrongCount++;button.disabled=true;ui.quizFeedback.textContent='Getting closer! Try again.';
+    G.answerStreak=0;memeCue('wrong');wrongCount++;
+    button.disabled=true;
+    button.classList.add('is-wrong');
+    button.setAttribute('aria-label',button.querySelector('.choice-label')?.textContent+' — incorrect');
+    ui.quizFeedback.textContent='Not quite — try another choice.';
   }
 }
 window.addEventListener('keydown',e=>{
@@ -1051,6 +1115,7 @@ window.addEventListener('keydown',e=>{
  
 function returnToMenu() {
   if (G.state === 'menu') return;
+  hideQuizToast();
   progressTick(); progressSubject = null;
   G.state = 'menu';
   roadMusic.pause();
@@ -1065,6 +1130,7 @@ document.addEventListener('click', e => {
 });
 
 function gameOver() {
+  hideQuizToast();
   haptics.escape();
   bossArena.hide();
   progressTick();progressSubject=null;
@@ -1324,10 +1390,12 @@ function roll() {
 
 const musicToggle = document.getElementById('music-toggle');
 const musicVolume = document.getElementById('music-volume');
+const musicLabel = musicToggle?.querySelector('.music-label');
 musicToggle?.addEventListener('click', (e) => {
   e.stopPropagation();
   roadMusic.setMuted(!roadMusic.muted);
-  musicToggle.textContent = roadMusic.muted ? '🔇 Music off' : '🎵 Music on';
+  if (musicLabel) musicLabel.textContent = roadMusic.muted ? 'Music off' : 'Music on';
+  else musicToggle.textContent = roadMusic.muted ? 'Music off' : 'Music on';
   musicToggle.setAttribute('aria-pressed', String(!roadMusic.muted));
 });
 musicVolume?.addEventListener('input', (e) => roadMusic.setVolume(Number(e.target.value) / 100 * 0.5));
@@ -1378,7 +1446,12 @@ window.addEventListener('pointercancel', () => (gesture = null));
 
 setupLearning();
 document.getElementById('play-btn').addEventListener('click', startGame);
-ui.over.addEventListener('click', () => {
+document.getElementById('again-btn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (performance.now() - G.overAt > 400) startGame();
+});
+ui.over.addEventListener('click', (e) => {
+  if (e.target.closest('details, button, a')) return;
   if (performance.now() - G.overAt > 400) startGame();
 });
 
@@ -1659,8 +1732,12 @@ document.getElementById('custom-memes').addEventListener('change',async e=>{
 const flippedMemes=[];
 let coinPowerSpent=0, mainMemeFlipped=false;
 const flipButton=document.createElement('button');
+flipButton.id='flip-btn';
+flipButton.className='flip-btn';
 flipButton.type='button';
-flipButton.style.cssText='position:fixed;bottom:72px;left:16px;z-index:30;background:#ffcf54;color:#201b10;border:0;border-radius:12px;padding:12px;font-weight:bold;cursor:pointer';
+flipButton.setAttribute('aria-label','Flip chasing meme');
+flipButton.innerHTML='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L3 14h8l-1 8 10-12h-8l1-8z"/></svg><span>FLIP</span><kbd class="flip-kbd" aria-hidden="true">F</kbd><span class="flip-power">· 0</span>';
+const flipPowerLabel=flipButton.querySelector('.flip-power');
 document.body.append(flipButton);
 flipButton.addEventListener('click',activateCoinFlip);
 window.addEventListener('keydown',e=>{if(e.code==='KeyF'&&!e.repeat&&!e.target?.closest?.('input,textarea,select,[contenteditable=true]')){e.preventDefault();activateCoinFlip();}});
@@ -1679,7 +1756,11 @@ function updateCoinFlip(dt){
  const energy=Math.max(0,G.coins-coinPowerSpent);
  flipButton.hidden=G.state!=='playing';
  flipButton.disabled=energy<50||(!activeQuestion&&!isFreeRun());
- const flipText='⚡ FLIP [F] · '+energy+' power';if(flipButton.textContent!==flipText)flipButton.textContent=flipText;
+ const powerText='· '+energy;
+ if(flipPowerLabel&&flipPowerLabel.textContent!==powerText){
+  flipPowerLabel.textContent=powerText;
+  flipButton.setAttribute('aria-label','Flip chasing meme, '+energy+' power');
+ }
  for(let i=flippedMemes.length-1;i>=0;i--){const f=flippedMemes[i];f.age+=dt;f.mesh.position.x+=f.side*dt*9;f.mesh.position.z+=dt*10;f.mesh.position.y+=dt*(7-12*f.age);f.mesh.rotateZ(dt*9);if(f.age>1){scene.remove(f.mesh);f.mesh.material.dispose();flippedMemes.splice(i,1);}}
 }
 
